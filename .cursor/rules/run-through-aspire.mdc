@@ -1,0 +1,41 @@
+---
+description: The local stack runs only through the Aspire AppHost
+alwaysApply: true
+---
+
+# Run everything through Aspire
+
+`apphost.cs` at the repo root is the local host. Every service runs inside it: the API (`api`) and the frontend
+(`web`). Aspire loads `.env` into the API, points Vite at the API, and puts logs, health and traces in one dashboard.
+
+| Resource | URL |
+|---|---|
+| `web` | http://localhost:5173 (pinned: the API's Development CORS list and email links name it) |
+| `api` | http://localhost:5192, health `/health` |
+| Dashboard | `aspire ps` prints the login link; the token changes on every start |
+
+## Do
+
+Other AppHosts run on this machine, so every command names ours: `--apphost apphost.cs` (from the repo root),
+plus `--non-interactive`.
+
+- Start: `aspire start`, only if `aspire ps` doesn't already show `KairosPayHub/apphost.cs` running.
+  Then `aspire wait api` and `aspire wait web`.
+- After a frontend edit: nothing. Vite hot-reloads.
+- After an API edit: `aspire resource api rebuild`, then `aspire wait api`.
+- After an `apphost.cs` or `.env` edit: `aspire stop`, then `aspire start` (the AppHost reads `.env` once, at start).
+- Logs: `aspire logs api` / `aspire logs web`, or the dashboard.
+- Build and test commands still run in a shell: `dotnet build`, `dotnet test`, `npm test`, `npm run build`.
+- Mention in the final response which resource was rebuilt or restarted.
+
+## Never
+
+- `dotnet run`, `dotnet watch`, or `npm run dev` for a service in its own terminal.
+- Kill ports (`lsof -ti:5192 | xargs kill`) to restart something. Stop or rebuild the resource in Aspire.
+- A second copy of a service next to the Aspire one.
+- Stop other AppHosts on the machine (Deliver Early, others); `aspire ps` lists them all.
+
+```text
+❌ lsof -ti:5192,5173 | xargs kill -9 && dotnet run --urls http://localhost:5192
+✅ aspire resource api rebuild --apphost apphost.cs --non-interactive && aspire wait api --apphost apphost.cs
+```

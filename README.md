@@ -6,48 +6,45 @@ Church management SaaS for **giving**, **attendance**, and **structure/roster** 
 
 | Layer | Tech |
 |-------|------|
-| Frontend | React + Vite → Cloudflare Pages |
-| API | .NET 10 → Cloudflare Workers + Containers |
+| Frontend | React + Vite → Worker static assets |
+| API | .NET 10 → Cloudflare Container behind the same Worker |
+| Local host | Aspire AppHost (`apphost.cs`) |
 | Database | Neon Postgres |
 | Assets | Cloudflare R2 |
 | Specs | [OpenSpec](openspec/) change-driven requirements |
 
-App and API share one hostname (gateway Worker proxies `/api/*`, `/auth/*`, `/hubs/*`; everything else is the SPA).
+App and API share one hostname: one Worker serves the SPA from static assets and passes `/api/*`, `/auth/*`, `/hubs/*` to the API container.
 
 ## Environments
 
 | Env | URL | Deploy trigger |
 |-----|-----|----------------|
-| **Production** | https://app.kairospayhub.com | Git tag `v*` → [Deploy to Production](.github/workflows/deploy-production.yml) |
-| **Development** | https://dev.app.kairospayhub.com | Push to `main` (after CI) → [Deploy to Development](.github/workflows/deploy-development.yml) |
-| **Local** | http://127.0.0.1:5173 · API http://localhost:5192 | Manual |
+| **Production** | https://kairos.ceycapps.com | Git tag `v*` → [Deploy to Production](.github/workflows/deploy-production.yml) |
+| **Local** | http://localhost:5173 · API http://localhost:5192 | `aspire start` |
 
 Releases are tracked on GitHub: [Releases](https://github.com/williammgyasii/KairosPayHub/releases).
 
-Health checks:
+Health check:
 
 ```bash
-curl -s https://dev.app.kairospayhub.com/health
-curl -s https://app.kairospayhub.com/health
+curl -s https://kairos.ceycapps.com/health
 ```
 
 ## Local development
 
-1. Copy `.env.example` → `.env` (Neon, JWT, R2 as needed).
-2. API:
+Everything runs through the Aspire AppHost; don't start the API or frontend on their own.
+
+1. Copy `.env.example` → `.env` (Neon dev branch, JWT, R2 as needed).
+2. Install the Aspire CLI once: `dotnet tool install -g Aspire.Cli` (.NET 10).
+3. From the repo root:
 
 ```bash
-cd kairospayhub-api/src/KairosPayHub.Api
-set -a && source ../../../.env 2>/dev/null; set +a
-dotnet run --urls "http://localhost:5192"
+aspire start   # api on :5192, web on :5173, dashboard link printed
+aspire ps      # dashboard login link again
+aspire resource api rebuild   # after an API change
 ```
 
-3. Frontend:
-
-```bash
-cd kairospayhub-frontend
-VITE_API_URL=http://localhost:5192 npm run dev -- --host 127.0.0.1 --port 5173
-```
+See [infra/environments.md](infra/environments.md#local-development) for details.
 
 ## Repo layout
 

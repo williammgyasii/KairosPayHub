@@ -21,7 +21,7 @@ This project uses [OpenSpec](https://openspec.dev) for spec-driven development.
 - Keep specs testable (WHEN/THEN scenarios).
 - Implementation details belong in `design.md`, not spec files.
 - One change per feature; small, reviewable task chunks.
-- After apply, restart dev servers per `restart-dev-servers.mdc`.
+- After apply, rebuild the changed resource in Aspire per `run-through-aspire.mdc`.
 
 ## Active changes
 
