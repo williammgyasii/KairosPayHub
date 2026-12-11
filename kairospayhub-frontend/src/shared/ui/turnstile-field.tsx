@@ -54,13 +54,25 @@ function loadTurnstileScript(): Promise<void> {
 type TurnstileFieldProps = {
   action: 'login' | 'register' | 'forgot_password' | 'join'
   onTokenChange: (token: string | null) => void
+  /** Tokens are single-use: bump after each submit attempt that keeps the form on screen. */
+  resetKey?: number
 }
 
-export function TurnstileField({ action, onTokenChange }: TurnstileFieldProps) {
+export function TurnstileField({ action, onTokenChange, resetKey = 0 }: TurnstileFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | null>(null)
+  const renderedResetKeyRef = useRef(resetKey)
   const [loadError, setLoadError] = useState<string | null>(null)
   const fieldId = useId()
+
+  useEffect(() => {
+    if (renderedResetKeyRef.current === resetKey) return
+    renderedResetKeyRef.current = resetKey
+    onTokenChange(null)
+    if (widgetIdRef.current && window.turnstile) {
+      window.turnstile.reset(widgetIdRef.current)
+    }
+  }, [resetKey, onTokenChange])
 
   useEffect(() => {
     if (!isTurnstileEnabled()) {

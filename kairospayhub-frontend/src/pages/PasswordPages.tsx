@@ -6,7 +6,7 @@ import { forgotPassword, resetPassword, setPassword } from '@/auth/client'
 import { AuthAlert } from '@/shared/layout/auth-alert'
 import { AuthFooterLink, AuthFormCard, AuthLayout } from '@/shared/layout/AuthLayout'
 import { authFadeUp, authStagger } from '@/shared/layout/auth-motion'
-import { isTurnstileEnabled } from '@/shared/lib/turnstile-site-key'
+import { useTurnstileToken } from '@/shared/lib/use-turnstile-token'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -108,8 +108,8 @@ export function ForgotPassword() {
   const [devResetLink, setDevResetLink] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const canSubmit = !isTurnstileEnabled() || turnstileToken !== null
+  const turnstile = useTurnstileToken()
+  const canSubmit = turnstile.canSubmit
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -117,10 +117,11 @@ export function ForgotPassword() {
     setError(null)
     setDevResetLink(null)
     try {
-      const data = await forgotPassword(email, turnstileToken)
+      const data = await forgotPassword(email, turnstile.token)
       setDevResetLink(data.devResetLink ?? null)
       setSent(true)
     } catch (err) {
+      turnstile.spend()
       setError(err instanceof Error ? err.message : 'Request failed')
     } finally {
       setBusy(false)
@@ -192,7 +193,7 @@ export function ForgotPassword() {
               required
             />
           </div>
-          <TurnstileField action="forgot_password" onTokenChange={setTurnstileToken} />
+          <TurnstileField action="forgot_password" {...turnstile.field} />
           <Button className="h-10 w-full" type="submit" disabled={busy || !canSubmit}>
             {busy ? 'Sending…' : 'Send reset link'}
           </Button>

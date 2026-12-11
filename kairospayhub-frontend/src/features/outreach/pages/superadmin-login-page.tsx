@@ -4,7 +4,7 @@ import { operatorToken, signInOperator } from '@/features/outreach/lib/operator-
 import { AuthAlert } from '@/shared/layout/auth-alert'
 import { AuthLayout } from '@/shared/layout/AuthLayout'
 import { authFadeUp, authStagger } from '@/shared/layout/auth-motion'
-import { isTurnstileEnabled } from '@/shared/lib/turnstile-site-key'
+import { useTurnstileToken } from '@/shared/lib/use-turnstile-token'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -17,8 +17,8 @@ export function SuperadminLoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const canSubmit = !isTurnstileEnabled() || turnstileToken !== null
+  const turnstile = useTurnstileToken()
+  const canSubmit = turnstile.canSubmit
 
   if (operatorToken()) return <Navigate to="/superadmin" replace />
 
@@ -27,9 +27,10 @@ export function SuperadminLoginPage() {
     setBusy(true)
     setError(null)
     try {
-      await signInOperator(email, password, turnstileToken)
+      await signInOperator(email, password, turnstile.token)
       navigate('/superadmin')
     } catch (err) {
+      turnstile.spend()
       setError(err instanceof Error ? err.message : 'Sign in failed')
     } finally {
       setBusy(false)
@@ -77,7 +78,7 @@ export function SuperadminLoginPage() {
           />
         </motion.div>
         <motion.div variants={authFadeUp}>
-          <TurnstileField action="login" onTokenChange={setTurnstileToken} />
+          <TurnstileField action="login" {...turnstile.field} />
         </motion.div>
         <motion.div variants={authFadeUp}>
           <Button className="w-full" size="lg" type="submit" loading={busy} disabled={!canSubmit}>

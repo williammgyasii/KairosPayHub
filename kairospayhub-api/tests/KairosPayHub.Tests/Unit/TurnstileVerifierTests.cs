@@ -56,6 +56,51 @@ public class TurnstileVerifierTests
         Assert.False(ok);
     }
 
+    [Fact]
+    public async Task Rejects_when_siteverify_cannot_be_reached()
+    {
+        var verifier = CreateVerifier(
+            secret: "test-secret",
+            allowedHostnames: "app.kairospayhub.com",
+            handler: _ => throw new HttpRequestException("network down"));
+
+        var ok = await verifier.VerifyAsync("token-123", "login", "127.0.0.1");
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public async Task Rejects_when_siteverify_returns_non_json()
+    {
+        var verifier = CreateVerifier(
+            secret: "test-secret",
+            allowedHostnames: "app.kairospayhub.com",
+            handler: _ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>oops</html>", System.Text.Encoding.UTF8, "text/html"),
+            });
+
+        var ok = await verifier.VerifyAsync("token-123", "login", "127.0.0.1");
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public async Task Rejects_when_siteverify_times_out()
+    {
+        var verifier = CreateVerifier(
+            secret: "test-secret",
+            allowedHostnames: "app.kairospayhub.com",
+            handler: _ => throw new TaskCanceledException("timed out"));
+
+        var ok = await verifier.VerifyAsync("token-123", "login", "127.0.0.1");
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public void Siteverify_client_waits_at_most_10_seconds()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(10), TurnstileVerifier.SiteVerifyTimeout);
+    }
+
     private static TurnstileVerifier CreateVerifier(
         string? secret,
         string allowedHostnames = "",

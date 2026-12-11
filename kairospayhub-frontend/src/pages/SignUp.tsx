@@ -7,7 +7,7 @@ import { EmailOtpForm } from '@/components/auth/email-otp-form'
 import { AuthAlert } from '@/shared/layout/auth-alert'
 import { AuthFooterLink, AuthLayout } from '@/shared/layout/AuthLayout'
 import { authFadeUp, authStagger } from '@/shared/layout/auth-motion'
-import { isTurnstileEnabled } from '@/shared/lib/turnstile-site-key'
+import { useTurnstileToken } from '@/shared/lib/use-turnstile-token'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -23,8 +23,7 @@ function ConfirmEmailStep({
   onDone: () => void
 }) {
   const { signIn } = useAuth()
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const canSubmit = !isTurnstileEnabled() || turnstileToken !== null
+  const turnstile = useTurnstileToken()
 
   return (
     <AuthLayout
@@ -35,11 +34,16 @@ function ConfirmEmailStep({
       <EmailOtpForm
         email={email}
         confirmLabel="Confirm & continue"
-        confirmDisabled={!canSubmit}
-        extraFields={<TurnstileField action="login" onTokenChange={setTurnstileToken} />}
+        confirmDisabled={!turnstile.canSubmit}
+        extraFields={<TurnstileField action="login" {...turnstile.field} />}
         onConfirm={async (code) => {
           await confirmEmail(email, code)
-          await signIn(email, password, turnstileToken)
+          try {
+            await signIn(email, password, turnstile.token)
+          } catch (err) {
+            turnstile.spend()
+            throw err
+          }
           onDone()
         }}
         onResend={() => resendConfirmation(email)}
@@ -56,8 +60,8 @@ export function SignUp() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const canSubmit = !isTurnstileEnabled() || turnstileToken !== null
+  const turnstile = useTurnstileToken()
+  const canSubmit = turnstile.canSubmit
 
   function fail(err: unknown, fallback: string) {
     setError(err instanceof Error ? err.message : fallback)
@@ -68,9 +72,10 @@ export function SignUp() {
     setBusy(true)
     setError(null)
     try {
-      await register(name || email.split('@')[0], email, password, turnstileToken)
+      await register(name || email.split('@')[0], email, password, turnstile.token)
       setStep('confirm')
     } catch (err) {
+      turnstile.spend()
       fail(err, 'Sign up failed')
     } finally {
       setBusy(false)
@@ -151,7 +156,7 @@ export function SignUp() {
         </motion.div>
 
         <motion.div variants={authFadeUp}>
-          <TurnstileField action="register" onTokenChange={setTurnstileToken} />
+          <TurnstileField action="register" {...turnstile.field} />
         </motion.div>
 
         <motion.div variants={authFadeUp}>

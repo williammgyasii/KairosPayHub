@@ -5,7 +5,7 @@ import { useAuth } from '@/auth/AuthContext'
 import { AuthAlert } from '@/shared/layout/auth-alert'
 import { AuthFooterLink, AuthLayout } from '@/shared/layout/AuthLayout'
 import { authFadeUp, authStagger } from '@/shared/layout/auth-motion'
-import { isTurnstileEnabled } from '@/shared/lib/turnstile-site-key'
+import { useTurnstileToken } from '@/shared/lib/use-turnstile-token'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -20,17 +20,18 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const canSubmit = !isTurnstileEnabled() || turnstileToken !== null
+  const turnstile = useTurnstileToken()
+  const canSubmit = turnstile.canSubmit
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      const { emailConfirmed } = await signIn(email, password, turnstileToken)
+      const { emailConfirmed } = await signIn(email, password, turnstile.token)
       navigate(emailConfirmed ? '/' : '/confirm-email')
     } catch (err) {
+      turnstile.spend()
       setError(err instanceof Error ? err.message : 'Sign in failed')
     } finally {
       setBusy(false)
@@ -97,7 +98,7 @@ export function Login() {
         </motion.div>
 
         <motion.div variants={authFadeUp}>
-          <TurnstileField action="login" onTokenChange={setTurnstileToken} />
+          <TurnstileField action="login" {...turnstile.field} />
         </motion.div>
 
         <motion.div variants={authFadeUp}>

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 
@@ -9,6 +10,8 @@ public sealed class TurnstileVerifier(
     IOptions<TurnstileOptions> options) : ITurnstileVerifier
 {
     private const string SiteVerifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+    public static readonly TimeSpan SiteVerifyTimeout = TimeSpan.FromSeconds(10);
 
     public async Task<bool> VerifyAsync(
         string? token,
@@ -37,12 +40,21 @@ public sealed class TurnstileVerifier(
             }),
         };
 
-        var client = httpClientFactory.CreateClient(nameof(TurnstileVerifier));
-        using var response = await client.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode)
-            return false;
+        TurnstileSiteVerifyResponse? body;
+        try
+        {
+            var client = httpClientFactory.CreateClient(nameof(TurnstileVerifier));
+            using var response = await client.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return false;
 
-        var body = await response.Content.ReadFromJsonAsync<TurnstileSiteVerifyResponse>(ct);
+            body = await response.Content.ReadFromJsonAsync<TurnstileSiteVerifyResponse>(ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
+        {
+            return false;
+        }
+
         if (body is null || !body.Success)
             return false;
 

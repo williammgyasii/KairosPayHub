@@ -5,6 +5,8 @@ import {
   TURNSTILE_VERIFIED_VALUE,
 } from './turnstile-verified-header'
 
+const SITEVERIFY_TIMEOUT_MS = 10_000
+
 const TURNSTILE_ERROR = JSON.stringify({
   error: 'Verification failed. Try again.',
 })
@@ -83,18 +85,18 @@ async function verifyTurnstileToken(
   })
   if (remoteIp) form.set('remoteip', remoteIp)
 
-  const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form,
-  })
-
-  if (!response.ok) return false
-
-  const result = (await response.json()) as {
-    success?: boolean
-    action?: string
-    hostname?: string
+  let result: { success?: boolean; action?: string; hostname?: string }
+  try {
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+      signal: AbortSignal.timeout(SITEVERIFY_TIMEOUT_MS),
+    })
+    if (!response.ok) return false
+    result = await response.json()
+  } catch {
+    return false
   }
 
   return (
