@@ -10,7 +10,7 @@ internal static partial class DbConnectionString
     private static partial Regex PostgresUriRegex();
 
     /// <summary>
-    /// Render injects postgres:// URIs; local dev uses key=value. Normalize for Npgsql.
+    /// Neon gives postgres:// URIs; Npgsql needs key=value.
     /// </summary>
     internal static string Normalize(string connectionString)
     {
@@ -33,12 +33,12 @@ internal static partial class DbConnectionString
                 connectionString = connectionString[..q];
 
             var csb = ParsePostgresUri(connectionString);
-            ApplyRenderSettings(csb);
+            ApplyDefaults(csb);
             return csb.ConnectionString;
         }
 
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        ApplyRenderSettings(builder);
+        ApplyDefaults(builder);
         return builder.ConnectionString;
     }
 
@@ -62,22 +62,8 @@ internal static partial class DbConnectionString
         return csb;
     }
 
-    private static void ApplyRenderSettings(NpgsqlConnectionStringBuilder csb)
+    private static void ApplyDefaults(NpgsqlConnectionStringBuilder csb)
     {
         csb.GssEncryptionMode = GssEncryptionMode.Disable;
-
-        if (csb.Host is not { } host)
-            return;
-
-        var isRenderInternal = host.StartsWith("dpg-", StringComparison.OrdinalIgnoreCase) && !host.Contains('.');
-        if (isRenderInternal)
-        {
-            // Same-region private network (API + DB on Render).
-            csb.SslMode = SslMode.Disable;
-            return;
-        }
-
-        if (host.Contains("-postgres.render.com", StringComparison.OrdinalIgnoreCase))
-            csb.SslMode = SslMode.Require;
     }
 }

@@ -4,7 +4,7 @@ export interface Env {
   RATE_LIMIT_JOIN: RateLimit
   RATE_LIMIT_API: RateLimit
   RATE_LIMIT_HUBS: RateLimit
-  PAGES_ORIGIN: string
+  ASSETS: Fetcher
   DB_CONNECTION_STRING: string
   JWT_SIGNING_KEY: string
   EMAIL_SMTP_HOST: string

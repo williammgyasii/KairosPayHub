@@ -1,7 +1,7 @@
 import { KairosApiContainer } from './container'
 import type { Env } from './env'
 import { enforceGatewayRateLimit } from './rate-limit'
-import { isApiRequest, proxyToPages } from './router'
+import { isApiRequest } from './router'
 import { applySecurityHeaders } from './security-headers'
 import { prepareTurnstileRequest } from './turnstile'
 
@@ -26,6 +26,6 @@ export default {
       return applySecurityHeaders(await container.fetch(turnstile.request))
     }
 
-    return applySecurityHeaders(await proxyToPages(request, env.PAGES_ORIGIN))
+    return applySecurityHeaders(await env.ASSETS.fetch(request))
   },
 }

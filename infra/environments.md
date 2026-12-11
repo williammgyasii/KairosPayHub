@@ -1,71 +1,60 @@
 # Environment runbook
 
-KairosPayHub runs on **Cloudflare** (Pages frontend, Workers + Containers API, DNS, R2) and **Neon** (Postgres).
+KairosPayHub runs as **one Cloudflare Worker**, `kairospayhub-api`, that serves both the frontend (Workers Static Assets) and the .NET API (Cloudflare Containers), with **Neon** for Postgres. There is one deployed environment, production; local development runs against the Neon `dev` branch.
 
-Legacy Render config is kept in `render.yaml` for reference only — **do not deploy to Render**.
-
-Full design history: [`docs/superpowers/specs/2026-08-08-environments-design.md`](../docs/superpowers/specs/2026-08-08-environments-design.md)
+Design history (the retired two-environment Pages setup): [`docs/superpowers/specs/2026-08-08-environments-design.md`](../docs/superpowers/specs/2026-08-08-environments-design.md)
 
 ## URLs
 
-| Env | App (gateway) | API paths | Health |
-|-----|---------------|-----------|--------|
-| Prod | https://app.kairospayhub.com | same origin `/api/*`, `/auth/*`, `/hubs/*` | `/health` |
-| Dev | https://dev.app.kairospayhub.com | same origin | `/health` |
-| Local | http://127.0.0.1:5173 | http://localhost:5192 | `/health` |
-| Marketing | https://www.kairospayhub.com (apex `kairospayhub.com` same target) | — | Pages static export |
+| Env | App | API | Health |
+|-----|-----|-----|--------|
+| Prod | https://kairos.ceycapps.com | same origin `/api/*`, `/auth/*`, `/hubs/*` | `/health` |
+| Local (Aspire) | http://localhost:5173 | http://localhost:5192 | `/health` |
 
-## Marketing site DNS
+## How a request is served
 
-Public marketing site hostnames point at Cloudflare Pages project **`kairospayhub-marketing`** (Vite SPA from [KairosPayHub-Website](https://github.com/williammgyasii/KairosPayHub-Website)):
-
-| Hostname | DNS | Target |
-|----------|-----|--------|
-| `www.kairospayhub.com` | CNAME (proxied) | `kairospayhub-marketing.pages.dev` |
-| `kairospayhub.com` | CNAME (proxied, apex flatten) | same |
-
-Idempotent helper:
-
-```bash
-./scripts/setup-marketing-dns.sh
+```text
+kairos.ceycapps.com ──► Worker kairospayhub-api
+   ├─ /health, /api, /auth, /hubs (+ /*) ──► rate limit + Turnstile ──► .NET container ──► Neon main
+   └─ everything else ──► frontend build (kairospayhub-frontend/dist); unknown paths get index.html
 ```
 
-**Deploy:** push to `main` on [KairosPayHub-Website](https://github.com/williammgyasii/KairosPayHub-Website) (GitHub Actions → Cloudflare Pages).
+- `assets.run_worker_first` in `cloudflare/api/wrangler.jsonc` lists the API paths. It must match `API_ROUTE_PATTERNS` in `cloudflare/api/src/router.ts`; `router.test.ts` fails if they differ.
+- Frontend files are served without running Worker code (free, and not counted against Worker request limits). Their security headers come from `kairospayhub-frontend/public/_headers`, which must match `SECURITY_HEADERS` in `cloudflare/api/src/security-headers.ts`; `security-headers.test.ts` fails if they differ.
+- No `_redirects` file: on Workers a `/* /index.html 200` rule would serve `index.html` for JS and CSS too. `not_found_handling: "single-page-application"` handles React routes.
+- `kairos.ceycapps.com` is a Workers Custom Domain (`custom_domain: true`): Cloudflare creates its DNS record and certificate on deploy. Preview URLs are off (`preview_urls: false`).
 
-**Custom domains** (one-time after first deploy — DNS already points at Pages):
-
-```bash
-./scripts/attach-marketing-pages-domains.sh
-# or Dashboard → Workers & Pages → kairospayhub-marketing → Custom domains
-```
-
-Preview: https://kairospayhub-marketing.pages.dev
-
-Use `https://www.kairospayhub.com` as the Stripe **business website** once custom domains show Active.
-
-## Cloudflare stack
-
-Single **gateway Worker** on the app hostname proxies:
-
-- `/api/*`, `/auth/*`, `/hubs/*`, `/health` → .NET container
-- everything else → Cloudflare Pages (`*.pages.dev`)
-
-| Env | Pages project | Gateway Worker | Database |
-|-----|---------------|----------------|----------|
-| **Development** | `kairospayhub-frontend-dev` | `kairospayhub-api-dev` | Neon `kairospayhub-dev` |
-| **Production** | `kairospayhub-frontend` | `kairospayhub-api` | Neon `kairospayhub-prod` |
+Docs: [Static Assets](https://developers.cloudflare.com/workers/static-assets/), [routing](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/), [headers](https://developers.cloudflare.com/workers/static-assets/headers/), [billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/).
 
 | Path | Purpose |
 |------|---------|
-| `cloudflare/api/` | Gateway Worker + .NET container (`kairospayhub-api/Dockerfile`) |
-| `kairospayhub-frontend/` | Vite SPA → Cloudflare Pages |
-| `scripts/provision-cloudflare-environments.sh` | One-time / manual full provision + deploy |
+| `cloudflare/api/` | The Worker + container config (`kairospayhub-api/Dockerfile`) |
+| `kairospayhub-frontend/` | Vite SPA, built into `dist` and uploaded with the Worker |
+| `scripts/provision-cloudflare.sh` | First-time or recovery deploy that also sets every secret |
+
+## Email
+
+Product email (sign-up codes, password resets, invites) goes through **Cloudflare Email Service** over authenticated SMTP, from `noreply@auth.ceycapps.com`.
+
+| Setting | Value | Where |
+|---------|-------|-------|
+| Host | `smtp.mx.cloudflare.net` | secret `EMAIL_SMTP_HOST` |
+| Port | `465` — implicit TLS only; 587/STARTTLS is not offered | var `EMAIL_SMTP_PORT` |
+| Username | the literal string `api_token` | secret `EMAIL_SMTP_USERNAME` |
+| Password | Cloudflare API token with only **Account · Email Sending · Edit** | secret `EMAIL_SMTP_PASSWORD` |
+| From | `noreply@auth.ceycapps.com` | secret `EMAIL_FROM_ADDRESS` |
+
+- `auth.ceycapps.com` is onboarded under **Compute → Email Service → Email Sending**; onboarding added its SPF, DKIM, bounce MX and DMARC (`p=reject`) records.
+- The port picks the connection mode (`SmtpSecurityPolicy`): 465 → TLS from connect; otherwise `UseTls` → STARTTLS; otherwise plain (local mail catchers only).
+- Workers Paid includes 3,000 emails a month, then $0.35 per 1,000. New accounts start with a small daily quota that grows with good sending history.
+- In Development, a failed send falls back to printing the email in the API log. In Production the error is returned to the caller.
+- Outreach email is separate (`Outreach__Smtp__*`, a mailbox) and not on Cloudflare Email.
+
+Docs: [SMTP](https://developers.cloudflare.com/email-service/api/send-emails/smtp/), [subdomains](https://developers.cloudflare.com/email-service/configuration/subdomains/), [pricing](https://developers.cloudflare.com/email-service/platform/pricing/), [limits](https://developers.cloudflare.com/email-service/platform/limits/).
 
 ## Gateway rate limiting
 
-Deployed hostnames only (`dev.app` / `app`). Local Vite → `localhost:5192` bypasses the gateway.
-
-The gateway Worker applies Cloudflare Rate Limiting bindings before proxying to the .NET container. Excess traffic receives HTTP **429** with `{"error":"Too many requests. Try again later."}`.
+The Worker applies Cloudflare Rate Limiting bindings before passing a request to the container. Excess traffic receives HTTP **429** with `{"error":"Too many requests. Try again later."}`. Local Vite → `localhost:5192` bypasses the Worker.
 
 | Tier | Path | Limit (60s window) | Key |
 |------|------|-------------------|-----|
@@ -82,22 +71,22 @@ Policy logic: `cloudflare/api/src/rate-limit-policy.ts`. Bindings: `cloudflare/a
 
 | Layer | What |
 |-------|------|
-| **Turnstile** | Login, register, forgot-password, join submit — widget when `VITE_TURNSTILE_SITE_KEY` is set; API verifies via `Turnstile__Secret` |
+| **Turnstile** | Login, register, forgot-password, join submit — widget when `VITE_TURNSTILE_SITE_KEY` is set at build; verified with the Worker secret `TURNSTILE_SECRET` |
 | **Lockout** | 5 failed logins → 15 min account lock (ASP.NET Identity) |
-| **Headers** | HSTS, nosniff, frame deny, referrer policy, CSP report-only on all gateway responses |
+| **Headers** | HSTS, nosniff, frame deny, referrer policy, CSP report-only on every response (Worker for API, `_headers` for assets) |
 | **WAF** | Opt-in Terraform `manage_waf=true` — Cloudflare Managed + OWASP PL2 |
 
-**Turnstile setup**
+**Turnstile setup** (widget "KairosPayHub auth")
 
-1. Cloudflare Dashboard → Turnstile → create widget for `app.kairospayhub.com`, `dev.app.kairospayhub.com`, `localhost`, `127.0.0.1`.
-2. Store **secret** on **both** gateway Workers (must match the widget):  
-   `printf '%s' '<secret>' | wrangler secret put TURNSTILE_SECRET --env development`  
-   `printf '%s' '<secret>' | wrangler secret put TURNSTILE_SECRET --env production`  
-   Get secret from `wrangler turnstile widget get <sitekey>`.
-3. Set **site key** on Pages build: GitHub secret `VITE_TURNSTILE_SITE_KEY` (dev/prod can share one widget or use separate keys per env).
+1. Cloudflare Dashboard → **Turnstile** → **KairosPayHub auth** → **Settings** → hostnames: `kairos.ceycapps.com`, `localhost`, `127.0.0.1`.
+2. Copy the widget's **Secret key** and store it on the Worker:
+   `cd cloudflare/api && npx wrangler secret put TURNSTILE_SECRET --env production` (paste when prompted).
+3. The **site key** is baked into the build: GitHub secret `VITE_TURNSTILE_SITE_KEY` for CI, or the same shell variable for a hand build.
+4. Allowed hostnames on the API side are `TURNSTILE_ALLOWED_HOSTNAMES` in `wrangler.jsonc` (passed to the container as `Turnstile__AllowedHostnames`).
 
-**If login shows “Verification failed. Try again.”** — check (a) site key and `TURNSTILE_SECRET` are in sync on that environment, or (b) the API is not re-verifying an already-consumed token (gateway must verify once and set `X-Kairos-Turnstile-Verified: 1`). Updating the GitHub site key or recreating the widget requires re-running step 2 for **development and production**.
-4. Allowed hostnames are in `wrangler.jsonc` as `TURNSTILE_ALLOWED_HOSTNAMES` (passed to container as `Turnstile__AllowedHostnames`).
+Without `TURNSTILE_SECRET` the Worker and the API skip verification (sign-in works, no bot check).
+
+**If login shows "Verification failed. Try again."** — check (a) the site key and `TURNSTILE_SECRET` belong to the same widget, (b) the hostname is on the widget, or (c) the API is not re-verifying an already-consumed token (the Worker verifies once and sets `X-Kairos-Turnstile-Verified: 1`).
 
 Local dev: leave `VITE_TURNSTILE_SITE_KEY` unset and `Turnstile__Secret` empty — verification is skipped.
 
@@ -105,171 +94,108 @@ Cloudflare test keys (always pass): site `1x00000000000000000000AA`, secret `1x0
 
 ## Service recordings (Bunny Stream)
 
-Private church VOD (upload → encode → in-app playback). **Prod feature flag is `false`** until GA (`FEATURE_FLAG_SERVICE_RECORDINGS_ENABLED` in `cloudflare/api/wrangler.jsonc`).
+Private church VOD (upload → encode → in-app playback), behind `FEATURE_FLAG_SERVICE_RECORDINGS_ENABLED` in `cloudflare/api/wrangler.jsonc`.
 
-| Config | Local `.env` | Dev Worker | Prod Worker |
-|--------|--------------|------------|-------------|
-| Feature flag | `FeatureFlags__ServiceRecordings__Enabled` | var `FEATURE_FLAG_SERVICE_RECORDINGS_*` | var (default **false**) |
-| Library id | `BunnyStream__LibraryId` | var `BUNNY_STREAM_LIBRARY_ID` (`752627`) | set when GA |
-| Library API key | `BunnyStream__ApiKey` | secret `BUNNY_STREAM_API_KEY` | secret (when GA) |
-| Webhook signing key | `BunnyStream__WebhookSecret` | secret `BUNNY_STREAM_WEBHOOK_SECRET` | secret (when GA) |
-| Embed token key | `BunnyStream__TokenSecurityKey` | secret `BUNNY_STREAM_TOKEN_SECURITY_KEY` | secret (when GA) |
+| Config | Local `.env` | Worker |
+|--------|--------------|--------|
+| Feature flag | `FeatureFlags__ServiceRecordings__Enabled` | var `FEATURE_FLAG_SERVICE_RECORDINGS_*` |
+| Library id | `BunnyStream__LibraryId` | var `BUNNY_STREAM_LIBRARY_ID` (`752627`) |
+| Library API key | `BunnyStream__ApiKey` | secret `BUNNY_STREAM_API_KEY` |
+| Webhook signing key | `BunnyStream__WebhookSecret` | secret `BUNNY_STREAM_WEBHOOK_SECRET` |
+| Embed token key | `BunnyStream__TokenSecurityKey` | secret `BUNNY_STREAM_TOKEN_SECURITY_KEY` |
 
-Passthrough to the .NET container: `cloudflare/api/src/env.ts` → `BunnyStream__*` / `FeatureFlags__ServiceRecordings__*`.
+Passthrough to the .NET container: `cloudflare/api/src/env.ts`.
 
-### Bunny dashboard (one-time per library)
+Bunny dashboard (one-time per library):
 
 1. **Stream → Libraries → KairosPayHub** (id `752627`).
 2. **API** — copy **Library API key** → `BunnyStream__ApiKey`; copy **Read-only API key** → `BunnyStream__WebhookSecret`.
-3. **Webhooks** — URL:
-   - Dev: `https://dev.app.kairospayhub.com/api/webhooks/bunny-stream`
-   - Prod (later): `https://app.kairospayhub.com/api/webhooks/bunny-stream`
-4. **Security → Embed view token authentication** — enable, copy **Token security key** → `BunnyStream__TokenSecurityKey`. Required for playback; uploads/webhooks work without it.
+3. **Webhooks** — URL `https://kairos.ceycapps.com/api/webhooks/bunny-stream`.
+4. **Security → Embed view token authentication** — enable, copy **Token security key** → `BunnyStream__TokenSecurityKey`. Required for playback.
 
-### Push dev Worker secrets
-
-From repo root (reads `.env`, **development only**):
-
-```bash
-chmod +x scripts/setup-bunny-stream-dev-secrets.sh
-./scripts/setup-bunny-stream-dev-secrets.sh
-cd cloudflare/api && npx wrangler deploy --env development
-```
-
-Or full provision (includes Bunny secrets when set in `.env`):
-
-```bash
-./scripts/provision-cloudflare-environments.sh
-```
-
-### Local dev
-
-Copy keys into `.env` (see `.env.example`). API loads them on `dotnet run`; frontend uses `me.features.serviceRecordings` for nav.
-
-### Smoke test (dev)
-
-1. Log in on https://dev.app.kairospayhub.com — **Recordings** in sidebar when flag is on.
-2. Pastor uploads a short MP4 → Bunny encodes → webhook updates status → publish → member playback.
-3. If iframe shows 403, embed token auth or `BUNNY_STREAM_TOKEN_SECURITY_KEY` is missing/mismatched.
+If the player iframe shows 403, embed token auth or `BUNNY_STREAM_TOKEN_SECURITY_KEY` is missing or mismatched.
 
 ## Observability
 
-Gateway Workers (`kairospayhub-api-dev`, `kairospayhub-api`) have **Workers Observability** enabled in `cloudflare/api/wrangler.jsonc`:
-
-- **Invocation logs** — every request through the gateway (route, status, duration)
-- **Traces** — distributed traces for Worker + container routing
-- **Container stdout** — ASP.NET Core console logs (`Information` default) appear in the same log stream
-
-View in Cloudflare Dashboard → **Workers & Pages** → select the worker → **Observability** (Logs / Traces tabs). Filter by `$metadata.service` or search for `/api/`, `/health`, etc.
-
-After changing `observability` in wrangler, redeploy the gateway (`wrangler deploy --env development|production`) or push to `main` / tag for CI.
+The Worker has **Workers Observability** enabled in `cloudflare/api/wrangler.jsonc`: invocation logs, traces, and container stdout (ASP.NET Core console logs). View in Cloudflare Dashboard → **Workers & Pages** → `kairospayhub-api` → **Observability**.
 
 ## Release flow
 
 ```text
-merge → main → CI passes → deploy-development.yml → https://dev.app.kairospayhub.com
-git tag v1.2.3 → deploy-production.yml → https://app.kairospayhub.com
+git tag v1.2.3 && git push --tags → deploy-production.yml → https://kairos.ceycapps.com
 ```
 
-| Target | Trigger | Mechanism | GitHub Environment |
-|--------|---------|-----------|--------------------|
-| **Dev** | Push to `main` after CI green | `.github/workflows/deploy-development.yml` | `development` → https://dev.app.kairospayhub.com |
-| **Prod** | Git tag `v*` | `.github/workflows/deploy-production.yml` | `production` → https://app.kairospayhub.com |
+`deploy-production.yml` builds the frontend, then runs one `npx wrangler deploy --env production`, which uploads the assets and the container image together. `ci.yml` runs tests on every PR and push; it never deploys.
 
-GitHub **Deployments** / **Environments** should link to those app URLs (not only Wrangler Worker names).
+Hand deploy (same result):
 
-Account infra (R2, zone metadata): see [`terraform/`](./terraform/) and `.github/workflows/terraform-plan.yml`.
+```bash
+cd kairospayhub-frontend && VITE_API_URL=https://kairos.ceycapps.com VITE_TURNSTILE_SITE_KEY=<site key> npm run build
+cd ../cloudflare/api && npx wrangler deploy --env production
+```
+
+A plain `wrangler deploy` keeps the Worker's existing secrets. Deleting the Worker deletes its secrets too; recover with `scripts/provision-cloudflare.sh`.
 
 ### GitHub secrets
 
 | Secret | Purpose |
 |--------|-----------|
-| `CLOUDFLARE_API_TOKEN` | **Recommended** — Cloudflare API token for CI deploy (Workers, Pages, Containers). Does not rotate. |
-| `CLOUDFLARE_WRANGLER_REFRESH_TOKEN` | Fallback — wrangler OAuth refresh token (`cfort_…`). **Rotates on each CI refresh**; re-sync after deploy auth failures. |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token for the deploy (Workers Scripts, Containers). |
+| `CLOUDFLARE_WRANGLER_REFRESH_TOKEN` | Fallback wrangler OAuth refresh token (`cfort_…`); rotates on each CI refresh. |
 | `CLOUDFLARE_ACCOUNT_ID` | `e23518956f08ff35812d9ab001a39880` |
-| `WEB_PUSH_PUBLIC_KEY` | VAPID public key — **environment-scoped** (`development` vs `production`). Separate pair per env. |
-| `WEB_PUSH_PRIVATE_KEY` | VAPID private key — same environment scope. Never commit. |
-| `WEB_PUSH_SUBJECT` | `mailto:noreply@kairospayhub.com` |
+| `VITE_TURNSTILE_SITE_KEY` | Turnstile site key baked into the frontend build |
+| `WEB_PUSH_PUBLIC_KEY` / `WEB_PUSH_PRIVATE_KEY` / `WEB_PUSH_SUBJECT` | VAPID pair, `production` environment secrets. The deploy uploads them to the Worker before `wrangler deploy`. |
 
-Create a deploy API token in Cloudflare Dashboard → My Profile → API Tokens → Create Token → **Edit Cloudflare Workers** template, then add **Cloudflare Pages — Edit** and **Account — Cloudflare Containers — Edit**. Store as:
+Create the deploy token in Cloudflare Dashboard → My Profile → API Tokens → **Edit Cloudflare Workers** template, plus **Account — Cloudflare Containers — Edit**.
 
-```bash
-gh secret set CLOUDFLARE_API_TOKEN
-```
+### Worker secrets
 
-If OAuth fallback is used, re-sync after `npx wrangler login` (refresh tokens rotate when wrangler refreshes in CI):
+Set once with `scripts/provision-cloudflare.sh` (reads `.env`, Neon `main`, and the shell variables listed at the top of the script), or one at a time:
 
 ```bash
-grep refresh_token ~/Library/Preferences/.wrangler/config/default.toml   # macOS
-# Linux CI path: ~/.config/.wrangler/config/default.toml
-gh secret set CLOUDFLARE_WRANGLER_REFRESH_TOKEN
+cd cloudflare/api && npx wrangler secret put <NAME> --env production
 ```
 
-API runtime secrets (`DB_CONNECTION_STRING`, `JWT_SIGNING_KEY`, SMTP, R2) are set once per environment via:
-
-```bash
-./scripts/provision-cloudflare-environments.sh
-```
-
-Or manually: `cd cloudflare/api && wrangler secret put DB_CONNECTION_STRING --env development`
-
-Web Push uses a **separate VAPID pair per environment**. Generate with `npx web-push generate-vapid-keys`, put `WebPush__*` in local `.env`, and store the same names as GitHub **environment** secrets (`development` / `production`). Deploy workflows and `Sync Web Push secrets` upload them to the Worker before `wrangler deploy`, so a release cannot ship without the keys. Missing keys on a running container skip OS push; inbox + SignalR still work.
+The required list is `secrets.required` in `wrangler.jsonc`; a deploy of a new Worker fails until all of them are set.
 
 ## Neon databases
 
-| Project | Database | Use |
-|---------|----------|-----|
-| `kairospayhub-dev` | `kairospayhub_dev` | Local + deployed dev |
-| `kairospayhub-prod` | `kairospayhub` | Production |
+One project, `ceycapps-kairoshub` (`raspy-boat-54907145`, Postgres 18), database `kairoshub`. Each environment is a branch with its own compute; the Free plan's 100 CU-hours a month are shared by both.
 
-Create prod:
+| Branch | Endpoint | Use |
+|--------|----------|-----|
+| `dev` (child of `main`) | `ep-ancient-mud-be094ged` | Local development |
+| `main` | `ep-withered-voice-bewecszm` | Production |
+
+Connection strings:
 
 ```bash
-neonctl projects create --name kairospayhub-prod --database kairospayhub --pg-version 16
+neonctl connection-string dev  --project-id raspy-boat-54907145 --database-name kairoshub --role-name kairoshub_owner
+neonctl connection-string main --project-id raspy-boat-54907145 --database-name kairoshub --role-name kairoshub_owner
 ```
 
-Store URLs in `.env` as `ConnectionStrings__Default` (local/dev) and `NEON_PROD_CONNECTION_STRING` (prod provision script).
+Store the dev URL in `.env` as `ConnectionStrings__Default`, single-quoted (it contains `&`). The prod URL goes only into the Worker secret `DB_CONNECTION_STRING`. Migrations run on container start (`Database__MigrateOnStartup`).
 
 ## R2 buckets
 
 | Bucket | Environment |
 |--------|-------------|
 | `kairospayhub-assets` | Production |
-| `kairospayhub-assets-dev` | Dev + local |
+| `kairospayhub-assets-dev` | Local |
 
-## DNS cutover (one-time)
+## Local development
 
-The gateway Worker owns `dev.app` / `app` via **Workers custom domains** (required for two-level subdomains + SSL). Pages stays on `*.pages.dev`; the Worker proxies static assets.
+The local stack runs only through the Aspire AppHost (`apphost.cs` at the repo root).
 
-```bash
-chmod +x scripts/finish-cloudflare-cutover.sh
-./scripts/finish-cloudflare-cutover.sh
-```
-
-Until cutover completes, use workers.dev URLs for API smoke tests.
-
-**Local wrangler auth:** run `cd cloudflare/api && npx wrangler login` if deploy fails. Remove invalid `CLOUDFLARE_API_KEY` from `.env` — it overrides OAuth.
-
-1. Copy `.env.example` → `.env` (Neon dev URL, R2 dev bucket, JWT key).
-2. API: `cd kairospayhub-api/src/KairosPayHub.Api && dotnet run --urls http://localhost:5192`
-3. Frontend: `cd kairospayhub-frontend && VITE_API_URL=http://localhost:5192 npm run dev`
+1. Copy `.env.example` → `.env` (Neon dev URL, R2 dev bucket, JWT key). Aspire passes every line to the API.
+2. Install the CLI once: `dotnet tool install -g Aspire.Cli` (needs .NET 10; `~/.dotnet/tools` on `PATH`).
+3. `aspire start` from the repo root. It runs `api` (http://localhost:5192) and `web` (http://localhost:5173,
+   started after the API is healthy, with `VITE_API_URL` set to the API).
+4. `aspire ps` prints the dashboard login link. After an API change: `aspire resource api rebuild`.
 
 ## Smoke test
 
 ```bash
-curl -s https://dev.app.kairospayhub.com/health
-curl -s https://app.kairospayhub.com/health
+curl -s https://kairos.ceycapps.com/health          # {"status":"healthy"} (first call may 503 while the container starts)
+curl -sI https://kairos.ceycapps.com/dashboard      # 200 text/html, with x-frame-options: DENY
 ```
-
-Both should return `{"status":"healthy"}`.
-
-## First-time Cloudflare provision
-
-Requires Docker running (container image build).
-
-```bash
-chmod +x scripts/provision-cloudflare-environments.sh
-./scripts/provision-cloudflare-environments.sh
-```
-
-This sets Worker secrets, deploys dev API + frontend, and prod if `NEON_PROD_CONNECTION_STRING` is set.

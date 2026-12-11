@@ -1,4 +1,4 @@
-# Tests on every PR/push. Dev deploy runs via deploy-development.yml after this workflow passes on main.
+# Tests on every PR/push. Deploys only run from a v* tag (deploy-production.yml).
 name: Test
 
 on:
@@ -64,5 +64,5 @@ jobs:
 
       - name: Build
         env:
-          VITE_API_URL: https://dev.api.kairospayhub.com
+          VITE_API_URL: https://kairos.ceycapps.com
         run: npm run build

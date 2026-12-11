@@ -9,12 +9,14 @@ Default every data read **and** write to **dev**. Production is off-limits unles
 
 ## Environments
 
-| Env | Neon project | Database | How you reach it |
-|-----|--------------|----------|------------------|
-| **Dev** (default) | `kairospayhub-dev` | `kairospayhub_dev` | `.env` `ConnectionStrings__Default` |
-| **Prod** | `kairospayhub-prod` | `kairospayhub` | `neonctl` project `wandering-snow-35159158` |
+One Neon project, `ceycapps-kairoshub` (`raspy-boat-54907145`), database `kairoshub` on two branches.
 
-Before any `DELETE` / `UPDATE` / `INSERT` / restore, print `current_database()` and abort if it is not the intended env.
+| Env | Branch | Endpoint | How you reach it |
+|-----|--------|----------|------------------|
+| **Dev** (default) | `dev` | `ep-ancient-mud-be094ged` | `.env` `ConnectionStrings__Default` |
+| **Prod** | `main` | `ep-withered-voice-bewecszm` | `neonctl connection-string main --project-id raspy-boat-54907145` |
+
+Both branches have the same database name, so `current_database()` cannot tell them apart. Before any `DELETE` / `UPDATE` / `INSERT` / restore, check the endpoint host in the connection string (`ep-ancient-mud` = dev) and abort if it is not the intended env. Never delete the project or the `main` branch: either one takes prod with it.
 
 ## What does **not** count as prod consent
 
@@ -27,11 +29,11 @@ Before any `DELETE` / `UPDATE` / `INSERT` / restore, print `current_database()` 
    → delete TPH USA on DEV only. Do not touch prod.
 
 ✅ GOOD — user: "delete Canada Int Ministries on production"
-   → confirm the church name + `kairospayhub`, then proceed
+   → confirm the church name + the `main` branch endpoint, then proceed
 ```
 
 ## If they want prod
 
 1. Repeat back: env, church/user names, that it is irreversible.
 2. Wait for a second explicit yes in a new message.
-3. Never reuse a prod connection string from an earlier turn without re-checking `current_database()`.
+3. Never reuse a prod connection string from an earlier turn without re-checking its endpoint host.

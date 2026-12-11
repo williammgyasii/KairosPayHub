@@ -1,20 +1,17 @@
 # Infrastructure
 
-KairosPayHub runs on **Cloudflare** (Pages, Workers + Containers, DNS, R2) and **Neon** (Postgres).
+KairosPayHub runs as **one Cloudflare Worker** (frontend static assets + .NET API container) and **Neon** (Postgres).
 
-App deploys use **Wrangler** (GitHub Actions). Account-level resources (zone, R2, etc.) are managed with **Terraform** under [`terraform/`](./terraform/).
+App deploys use **Wrangler**. Account-level resources (R2, etc.) are managed with **Terraform** under [`terraform/`](./terraform/).
 
 | Doc | Purpose |
 |-----|---------|
-| [`environments.md`](./environments.md) | Operator runbook — URLs, DNS, secrets, smoke tests |
+| [`environments.md`](./environments.md) | Operator runbook — URLs, secrets, deploys, smoke tests |
 | [`terraform/README.md`](./terraform/README.md) | Terraform layout, auth, plan/apply |
-| [`../docs/superpowers/specs/2026-08-08-environments-design.md`](../docs/superpowers/specs/2026-08-08-environments-design.md) | Environment design history |
+| [`../docs/superpowers/specs/2026-08-08-environments-design.md`](../docs/superpowers/specs/2026-08-08-environments-design.md) | Environment design history (two-environment Pages setup, retired) |
 
 ## Deploy triggers
 
 | Target | URL | Trigger |
 |--------|-----|---------|
-| Development | https://dev.app.kairospayhub.com | Push to `main` after CI |
-| Production | https://app.kairospayhub.com | Git tag `v*` |
-
-Legacy `render.yaml` is reference only — do not deploy to Render.
+| Production | https://kairos.ceycapps.com | Git tag `v*` |

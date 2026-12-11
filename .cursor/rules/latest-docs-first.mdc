@@ -1,0 +1,27 @@
+---
+description: Read the current official docs before writing code that uses a platform, library, or config format
+alwaysApply: true
+---
+
+# Latest docs first
+
+Platforms change faster than memory. Cloudflare moved from Pages to Workers Static Assets while this repo still deployed a Pages project. Before writing code or config that touches an outside tool, read its current docs.
+
+## Before writing
+
+1. **Fetch the official docs page** for the exact feature (Cloudflare developers docs, learn.microsoft.com for .NET/EF, Neon docs, React/Vite docs, the library's README for its installed version).
+2. **Check the version we run** (`package.json`, `*.csproj`, `wrangler --version`) and the changelog since the code was last touched.
+3. **Prefer the path the docs recommend today.** If our code uses an older pattern, say so and propose the move before adding to it.
+4. **Name the source** next to the change: the docs URL you read, in the summary to William.
+5. Set new `compatibility_date` values to today's date, as Cloudflare's docs show.
+
+## Never
+
+- Write config from memory (`wrangler.jsonc`, GitHub Actions, EF migrations, Neon CLI flags).
+- Copy a pattern from elsewhere in this repo without checking it is still current.
+- Invent a flag, option, or URL. Unverified claims are labelled "unverified".
+
+```text
+❌ Add another proxyToPages route because the gateway already does it
+✅ Read developers.cloudflare.com/workers/static-assets → serve dist from the Worker's assets binding, retire Pages
+```

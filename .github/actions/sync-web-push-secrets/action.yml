@@ -2,7 +2,7 @@ name: Sync Web Push Worker secrets
 description: Upload WEB_PUSH_* GitHub environment secrets to the Cloudflare Worker so deploys cannot drop them
 inputs:
   wrangler_env:
-    description: Wrangler environment name (development or production)
+    description: Wrangler environment name (production)
     required: true
 
 runs:

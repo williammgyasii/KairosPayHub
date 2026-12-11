@@ -1,32 +1,18 @@
-/** Paths handled by the .NET API container (not the Pages SPA). */
+/** Paths the .NET container serves. Must match `assets.run_worker_first` in wrangler.jsonc. */
+export const API_ROUTE_PATTERNS = [
+  '/health',
+  '/api',
+  '/api/*',
+  '/auth',
+  '/auth/*',
+  '/hubs',
+  '/hubs/*',
+]
+
 export function isApiRequest(pathname: string): boolean {
-  return (
-    pathname === '/health' ||
-    pathname.startsWith('/api') ||
-    pathname.startsWith('/auth') ||
-    pathname.startsWith('/hubs')
+  return API_ROUTE_PATTERNS.some((pattern) =>
+    pattern.endsWith('/*')
+      ? pathname.startsWith(pattern.slice(0, -1))
+      : pathname === pattern,
   )
-}
-
-export async function proxyToPages(
-  request: Request,
-  pagesOrigin: string,
-): Promise<Response> {
-  const incoming = new URL(request.url)
-  const target = new URL(incoming.pathname + incoming.search, pagesOrigin)
-
-  const headers = new Headers(request.headers)
-  headers.set('Host', new URL(pagesOrigin).host)
-
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-    redirect: 'manual',
-  }
-
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = request.body
-  }
-
-  return fetch(new Request(target.toString(), init))
 }
