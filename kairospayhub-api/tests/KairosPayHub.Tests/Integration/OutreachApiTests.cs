@@ -126,7 +126,62 @@ public class OutreachApiTests(PostgresFixture fx) : IAsyncLifetime
             new { status = "Converted" })).StatusCode);
     }
 
+    [Fact]
+    public async Task Saved_leads_list_unsent_first_and_keep_sent_counts_when_filtered()
+    {
+        await using var db = fx.CreateContext();
+        db.SuperadminOperators.Add(new SuperadminOperator
+        {
+            Email = "william@kairospayhub.com",
+            PasswordHash = "unused",
+        });
+        var now = DateTimeOffset.UtcNow;
+        db.OutreachChurches.AddRange(
+            new OutreachChurch
+            {
+                PlaceId = "overture:hope",
+                Name = "Hope Church",
+                Website = "https://hope.example",
+                Email = "hope@example.com",
+                Saved = true,
+                Status = LeadStatus.Scouted,
+                CreatedAt = now.AddDays(-2),
+                UpdatedAt = now.AddDays(-2),
+            },
+            new OutreachChurch
+            {
+                PlaceId = "overture:life",
+                Name = "New Life",
+                Website = "https://life.example",
+                Email = "life@example.com",
+                Saved = true,
+                Status = LeadStatus.Success,
+                SentAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+        await db.SaveChangesAsync();
+
+        var william = Client(Guid.NewGuid(), "william@kairospayhub.com");
+        william.DefaultRequestHeaders.Add("X-Test-Operator", "superadmin");
+
+        var page = await william.GetFromJsonAsync<SavedPage>("/api/outreach/churches?saved=true");
+        Assert.Equal(["Hope Church", "New Life"], page!.Churches.Select(church => church.Name));
+        Assert.Equal(1, page.UnsentCount);
+        Assert.Equal(1, page.SentCount);
+
+        var sent = await william.GetFromJsonAsync<SavedPage>("/api/outreach/churches?saved=true&reach=sent");
+        Assert.Equal("New Life", Assert.Single(sent!.Churches).Name);
+        Assert.Equal(1, sent.TotalCount);
+        Assert.Equal(1, sent.UnsentCount);
+        Assert.Equal(1, sent.SentCount);
+
+        var scouted = await william.GetFromJsonAsync<SavedPage>("/api/outreach/churches?saved=true&status=Scouted");
+        Assert.Equal("Hope Church", Assert.Single(scouted!.Churches).Name);
+    }
+
     private sealed record SessionBody(string? AccessToken);
+    private sealed record SavedPage(IReadOnlyList<LeadBody> Churches, int TotalCount, int UnsentCount, int SentCount);
     private sealed record LeadList(IReadOnlyList<LeadBody> Churches);
     private sealed record LeadBody(Guid Id, string Name, string Status);
 

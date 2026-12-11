@@ -16,8 +16,29 @@ public class OutreachLeadService(KairosDbContext db)
         return PageQueryAsync(query, page, pageSize, ct);
     }
 
-    public Task<LeadPage> SavedPageAsync(int page, int pageSize, CancellationToken ct) =>
-        PageQueryAsync(db.OutreachChurches.Where(church => church.Saved), page, pageSize, ct);
+    public async Task<SavedLeadPage> SavedPageAsync(int page, int pageSize, string? reach, string? status, CancellationToken ct)
+    {
+        var saved = db.OutreachChurches.Where(church => church.Saved);
+        var unsentCount = await saved.CountAsync(church => church.SentAt == null, ct);
+        var sentCount = await saved.CountAsync(church => church.SentAt != null, ct);
+        var query = saved.AsQueryable();
+        if (reach == "unsent")
+            query = query.Where(church => church.SentAt == null);
+        else if (reach == "sent")
+            query = query.Where(church => church.SentAt != null);
+        if (LeadStatus.IsKnown(status))
+            query = query.Where(church => church.Status == status);
+
+        var total = await query.CountAsync(ct);
+        var rows = await query
+            .OrderBy(church => church.SentAt != null)
+            .ThenBy(church => church.SentAt)
+            .ThenByDescending(church => church.UpdatedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+        return new SavedLeadPage(rows, total, page, pageSize, unsentCount, sentCount);
+    }
 
     public Task<LeadPage> ReachedPageAsync(int page, int pageSize, CancellationToken ct) =>
         PageQueryAsync(db.OutreachChurches.Where(church => church.Saved && church.SentAt != null), page, pageSize, ct);
@@ -78,5 +99,13 @@ public class OutreachLeadService(KairosDbContext db)
 }
 
 public sealed record LeadPage(IReadOnlyList<OutreachChurch> Churches, int TotalCount, int Page, int PageSize);
+
+public sealed record SavedLeadPage(
+    IReadOnlyList<OutreachChurch> Churches,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int UnsentCount,
+    int SentCount);
 
 public sealed record LeadMetrics(int Total, int Scouted, int Responded, int Converted, int Success, int Failure);

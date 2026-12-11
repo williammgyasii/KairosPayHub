@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import { motion } from 'framer-motion'
 import { Check, ExternalLink, Eye, Mail, Plus } from 'lucide-react'
@@ -25,6 +25,40 @@ export type SearchLead = {
 
 const columnHelper = createColumnHelper<SearchLead>()
 
+export type LeadSelection = {
+  isSelected: (id: string) => boolean
+  canSelect: (lead: SearchLead) => boolean
+  onToggle: (lead: SearchLead) => void
+  onTogglePage: (select: boolean) => void
+  pageState: 'none' | 'some' | 'all'
+}
+
+function PageCheckbox({
+  state,
+  disabled,
+  onTogglePage,
+}: {
+  state: LeadSelection['pageState']
+  disabled: boolean
+  onTogglePage: (select: boolean) => void
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === 'some'
+  }, [state])
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      className="size-4 accent-primary"
+      aria-label="Select churches on this page"
+      checked={state === 'all'}
+      disabled={disabled}
+      onChange={() => onTogglePage(state !== 'all')}
+    />
+  )
+}
+
 export function SearchLeadsTable({
   rows,
   page,
@@ -36,6 +70,7 @@ export function SearchLeadsTable({
   onSave,
   onMessage,
   showStatus = false,
+  selection,
 }: {
   rows: SearchLead[]
   page: number
@@ -47,9 +82,37 @@ export function SearchLeadsTable({
   onSave?: (lead: SearchLead) => void
   onMessage?: (lead: SearchLead) => void
   showStatus?: boolean
+  selection?: LeadSelection
 }) {
   const columns = useMemo(
     () => [
+      ...(selection
+        ? [
+            columnHelper.display({
+              id: 'select',
+              header: () => (
+                <PageCheckbox
+                  state={selection.pageState}
+                  disabled={rows.every((row) => !selection.canSelect(row))}
+                  onTogglePage={selection.onTogglePage}
+                />
+              ),
+              cell: (info) => {
+                const lead = info.row.original
+                return (
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    aria-label={`Select ${lead.name}`}
+                    checked={selection.isSelected(lead.id)}
+                    disabled={!selection.canSelect(lead)}
+                    onChange={() => selection.onToggle(lead)}
+                  />
+                )
+              },
+            }),
+          ]
+        : []),
       columnHelper.accessor('name', { header: 'Church' }),
       columnHelper.accessor('email', { header: 'Email' }),
       columnHelper.accessor('website', {
@@ -165,7 +228,7 @@ export function SearchLeadsTable({
         ),
       }),
     ],
-    [onOpen, onSave, onMessage, showStatus],
+    [onOpen, onSave, onMessage, showStatus, selection, rows],
   )
 
   const table = useReactTable({

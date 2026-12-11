@@ -28,7 +28,9 @@ public class OutreachSendClaims(KairosDbContext db)
 
     public async Task<DateTimeOffset> CompleteAsync(Guid id, string key, string subject, string body, CancellationToken ct)
     {
-        var sentAt = DateTimeOffset.UtcNow;
+        // Postgres keeps microseconds; Linux clocks tick in 100ns, so round before a replay compares them.
+        var now = DateTimeOffset.UtcNow;
+        var sentAt = now.AddTicks(-(now.Ticks % 10));
         await db.OutreachChurches
             .Where(church => church.Id == id && church.SendKey == key)
             .ExecuteUpdateAsync(set => set

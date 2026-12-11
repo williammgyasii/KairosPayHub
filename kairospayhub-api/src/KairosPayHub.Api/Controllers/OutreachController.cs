@@ -101,7 +101,14 @@ public class OutreachController(
     }
 
     [HttpGet("churches")]
-    public async Task<IActionResult> Churches([FromQuery] bool saved, [FromQuery] bool reached, [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken ct)
+    public async Task<IActionResult> Churches(
+        [FromQuery] bool saved,
+        [FromQuery] bool reached,
+        [FromQuery] int? page,
+        [FromQuery] int? pageSize,
+        [FromQuery] string? reach,
+        [FromQuery] string? status,
+        CancellationToken ct)
     {
         if (!await operators.IsOperatorAsync(User, ct)) return StatusCode(StatusCodes.Status403Forbidden);
         if (!saved)
@@ -112,15 +119,27 @@ public class OutreachController(
 
         var currentPage = page is > 0 ? page.Value : 1;
         var size = pageSize is > 0 and <= 100 ? pageSize.Value : 10;
-        var result = reached
-            ? await leads.ReachedPageAsync(currentPage, size, ct)
-            : await leads.SavedPageAsync(currentPage, size, ct);
+        if (reached)
+        {
+            var reachedPage = await leads.ReachedPageAsync(currentPage, size, ct);
+            return Ok(new
+            {
+                churches = reachedPage.Churches.Select(SearchJson),
+                totalCount = reachedPage.TotalCount,
+                page = reachedPage.Page,
+                pageSize = reachedPage.PageSize,
+            });
+        }
+
+        var result = await leads.SavedPageAsync(currentPage, size, reach, status, ct);
         return Ok(new
         {
             churches = result.Churches.Select(SearchJson),
             totalCount = result.TotalCount,
             page = result.Page,
             pageSize = result.PageSize,
+            unsentCount = result.UnsentCount,
+            sentCount = result.SentCount,
         });
     }
 
@@ -141,7 +160,7 @@ public class OutreachController(
         if (row is null) return NotFound();
         try
         {
-            var draft = await drafts.WriteAsync(row, ct, body?.Instruction, body?.Subject, body?.Body);
+            var draft = await drafts.WriteAsync(row, ct, body?.Instruction, body?.Subject, body?.Body, body?.Template == true);
             return Ok(new { subject = draft.Subject, body = draft.Body });
         }
         catch (InvalidOperationException ex)
@@ -253,6 +272,6 @@ public class OutreachController(
     public sealed record OutreachSearchRequest(string? Area, string? State, string? City, double? RadiusMiles, int? Page, int? PageSize);
     public sealed record LeadStatusRequest(string? Status);
     public sealed record OutreachMessageRequest(string? Subject, string? Body);
-    public sealed record OutreachDraftRequest(string? Instruction, string? Subject, string? Body);
+    public sealed record OutreachDraftRequest(string? Instruction, string? Subject, string? Body, bool Template = false);
     public sealed record LocationRequest(double? Latitude, double? Longitude);
 }

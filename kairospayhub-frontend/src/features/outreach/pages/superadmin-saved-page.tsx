@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { toast } from 'sonner'
+import {
+  batchMessageReady,
+  leadCanBeSelected,
+  pageSelectionState,
+  reachOutInOrder,
+  togglePageSelection,
+  toggleSelected,
+} from '@/features/outreach/lib/batch-reach-out'
 import { operatorGet, operatorPatch, operatorPost } from '@/features/outreach/lib/operator-session'
 import { OperatorShell } from '@/features/outreach/components/operator-shell'
+import { BatchReachOutForm } from '@/features/outreach/components/batch-reach-out-form'
 import { MessagePanel } from '@/features/outreach/components/message-panel'
+import { SavedLeadFilters } from '@/features/outreach/components/saved-lead-filters'
 import { SearchLeadsTable, type SearchLead } from '@/features/outreach/components/search-leads-table'
+import { savedLeadQuery } from '@/features/outreach/lib/saved-lead-query'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Modal } from '@/shared/ui/modal'
@@ -15,13 +26,20 @@ type SavedPageResult = {
   totalCount: number
   page: number
   pageSize: number
+  unsentCount?: number
+  sentCount?: number
 }
 
 export function SuperadminSavedPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [reach, setReach] = useState<'all' | 'unsent' | 'sent'>('all')
+  const [status, setStatus] = useState('all')
+  const [listVersion, setListVersion] = useState(0)
   const [rows, setRows] = useState<SearchLead[]>([])
   const [totalCount, setTotalCount] = useState(0)
+  const [unsentCount, setUnsentCount] = useState(0)
+  const [sentCount, setSentCount] = useState(0)
   const [openLead, setOpenLead] = useState<SearchLead | null>(null)
   const [draftLead, setDraftLead] = useState<SearchLead | null>(null)
   const [subject, setSubject] = useState('')
@@ -32,8 +50,16 @@ export function SuperadminSavedPage() {
   const [sending, setSending] = useState(false)
   const [sendKey, setSendKey] = useState('')
   const [instruction, setInstruction] = useState('')
+  const [selected, setSelected] = useState<SearchLead[]>([])
+  const [batch, setBatch] = useState<SearchLead[] | null>(null)
+  const [batchKeys, setBatchKeys] = useState<Record<string, string>>({})
+  const [batchProgress, setBatchProgress] = useState<{ index: number; total: number } | null>(null)
+  const [batchDone, setBatchDone] = useState(false)
+  const draftRequest = useRef(0)
 
   async function openMessage(lead: SearchLead) {
+    const request = ++draftRequest.current
+    setBatch(null)
     setDraftLead(lead)
     setSubject('')
     setMessage('')
@@ -48,12 +74,14 @@ export function SuperadminSavedPage() {
         `/api/outreach/churches/${lead.id}/draft`,
         {},
       )
+      if (request !== draftRequest.current) return
       setSubject(draft.subject)
       setMessage(draft.body)
     } catch (error) {
+      if (request !== draftRequest.current) return
       setNotice(error instanceof Error ? error.message : 'A draft could not be written.')
     } finally {
-      setDrafting(false)
+      if (request === draftRequest.current) setDrafting(false)
     }
   }
 
@@ -96,12 +124,79 @@ export function SuperadminSavedPage() {
       setRows((current) => current.map((row) => (row.id === draftLead.id ? { ...row, ...reached } : row)))
       setOpenLead((current) => (current && current.id === draftLead.id ? { ...current, ...reached } : current))
       setSent(true)
+      setListVersion((version) => version + 1)
       toast.success(`Sent to ${draftLead.email}. A reply comes back to your inbox.`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'The email could not be sent.')
     } finally {
       setSending(false)
     }
+  }
+
+  async function openBatch() {
+    const next = selected.filter(leadCanBeSelected)
+    if (next.length === 0) return
+    const request = ++draftRequest.current
+    const keys: Record<string, string> = {}
+    for (const lead of next) keys[lead.id] = crypto.randomUUID()
+    setBatchKeys(keys)
+    setBatch(next)
+    setDraftLead(null)
+    setSubject('')
+    setMessage('')
+    setNotice('')
+    setSent(false)
+    setBatchDone(false)
+    setBatchProgress(null)
+    setDrafting(true)
+    try {
+      const draft = await operatorPost<{ subject: string; body: string }>(
+        `/api/outreach/churches/${next[0].id}/draft`,
+        { template: true },
+      )
+      if (request !== draftRequest.current) return
+      setSubject(draft.subject)
+      setMessage(draft.body)
+    } catch (error) {
+      if (request !== draftRequest.current) return
+      setNotice(error instanceof Error ? error.message : 'A draft could not be written.')
+    } finally {
+      if (request === draftRequest.current) setDrafting(false)
+    }
+  }
+
+  async function reachOutBatch() {
+    if (!batch || batchProgress || batchDone || !batchMessageReady(subject, message)) return
+    setNotice('')
+    const result = await reachOutInOrder(
+      batch,
+      { subject, body: message },
+      batchKeys,
+      async (lead, filled, key) => {
+        const sentResult = await operatorPost<{ sentAt?: string }>(
+          `/api/outreach/churches/${lead.id}/messages`,
+          filled,
+          { idempotencyKey: key },
+        )
+        const sentAt = sentResult?.sentAt ?? new Date().toISOString()
+        const reached = { sentAt, sentSubject: filled.subject, sentBody: filled.body }
+        setRows((current) => current.map((row) => (row.id === lead.id ? { ...row, ...reached } : row)))
+        setOpenLead((current) => (current && current.id === lead.id ? { ...current, ...reached } : current))
+      },
+      (index, total) => setBatchProgress({ index, total }),
+    )
+    const sentIds = new Set(result.sent.map((lead) => lead.id))
+    setSelected((current) => current.filter((lead) => !sentIds.has(lead.id)))
+    setBatch((current) => (current ? current.filter((lead) => !sentIds.has(lead.id)) : current))
+    setBatchProgress(null)
+    if (result.sent.length > 0) setListVersion((version) => version + 1)
+    if (result.failed) {
+      toast.error(`${result.failed.lead.name}: ${result.failed.message}`)
+      return
+    }
+    setBatchDone(true)
+    const count = result.sent.length
+    toast.success(`Sent to ${count} ${count === 1 ? 'church' : 'churches'}. A reply comes back to your inbox.`)
   }
 
   async function mark(status: 'Success' | 'Failure' | 'Converted') {
@@ -112,11 +207,13 @@ export function SuperadminSavedPage() {
 
   useEffect(() => {
     let cancelled = false
-    operatorGet<SavedPageResult>(`/api/outreach/churches?saved=true&page=${page}&pageSize=${pageSize}`)
+    operatorGet<SavedPageResult>(savedLeadQuery({ page, pageSize, reach, status }))
       .then((result) => {
         if (cancelled) return
         setRows(result.churches.map((church) => ({ ...church, saved: true })))
         setTotalCount(result.totalCount)
+        setUnsentCount(result.unsentCount ?? 0)
+        setSentCount(result.sentCount ?? 0)
       })
       .catch(() => {
         if (!cancelled) setRows([])
@@ -124,13 +221,34 @@ export function SuperadminSavedPage() {
     return () => {
       cancelled = true
     }
-  }, [page, pageSize])
+  }, [page, pageSize, reach, status, listVersion])
 
   return (
     <OperatorShell>
       <main>
         <h1 className="text-page-title">Saved leads</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Churches you kept from a search.</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">Churches you kept from a search.</p>
+          {selected.filter(leadCanBeSelected).length > 0 ? (
+            <Button type="button" onClick={() => void openBatch()}>
+              Reach out ({selected.filter(leadCanBeSelected).length})
+            </Button>
+          ) : null}
+        </div>
+        <SavedLeadFilters
+          unsentCount={unsentCount}
+          sentCount={sentCount}
+          reach={reach}
+          status={status}
+          onReach={(next) => {
+            setReach((current) => (current === next ? 'all' : next))
+            setPage(1)
+          }}
+          onStatus={(next) => {
+            setStatus(next)
+            setPage(1)
+          }}
+        />
         <div className="mt-6">
           <SearchLeadsTable
             rows={rows}
@@ -145,6 +263,13 @@ export function SuperadminSavedPage() {
             onOpen={setOpenLead}
             onMessage={(lead) => void openMessage(lead)}
             showStatus
+            selection={{
+              isSelected: (id) => selected.some((lead) => lead.id === id),
+              canSelect: leadCanBeSelected,
+              onToggle: (lead) => setSelected((current) => toggleSelected(current, lead)),
+              onTogglePage: (select) => setSelected((current) => togglePageSelection(current, rows, select)),
+              pageState: pageSelectionState(selected, rows),
+            }}
           />
         </div>
         <Modal open={openLead !== null} onOpenChange={(open) => !open && setOpenLead(null)} title={openLead?.name ?? 'Lead'}>
@@ -187,10 +312,37 @@ export function SuperadminSavedPage() {
           ) : null}
         </Modal>
         <MessagePanel
-          open={draftLead !== null}
-          onOpenChange={(open) => !open && setDraftLead(null)}
-          title={draftLead ? `Message ${draftLead.name}` : 'Message'}
+          open={draftLead !== null || batch !== null}
+          onOpenChange={(open) => {
+            if (open) return
+            draftRequest.current += 1
+            setDraftLead(null)
+            setBatch(null)
+          }}
+          title={
+            batch
+              ? batchDone
+                ? 'Message sent'
+                : `Message ${batch.length} ${batch.length === 1 ? 'church' : 'churches'}`
+              : draftLead
+                ? `Message ${draftLead.name}`
+                : 'Message'
+          }
         >
+          {batch ? (
+            <BatchReachOutForm
+              leads={batch}
+              subject={subject}
+              message={message}
+              notice={notice}
+              progress={batchProgress}
+              done={batchDone}
+              drafting={drafting}
+              onSubject={setSubject}
+              onMessage={setMessage}
+              onSubmit={() => void reachOutBatch()}
+            />
+          ) : null}
           {draftLead ? (
             <div className="flex h-full flex-col gap-4">
               <form
