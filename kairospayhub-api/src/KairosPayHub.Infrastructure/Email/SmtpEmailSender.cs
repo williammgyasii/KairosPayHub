@@ -1,5 +1,4 @@
 using MailKit.Net.Smtp;
-using MailKit.Security;
 using Microsoft.Extensions.Options;
 using MimeKit;
 
@@ -20,12 +19,12 @@ public class SmtpEmailSender(IOptions<EmailOptions> options, IHostEnvironment en
         message.Body = new TextPart("plain") { Text = body };
 
         using var client = new SmtpClient();
-        // macOS dev machines often fail OCSP/revocation checks against Resend SMTP.
+        // macOS dev machines often fail OCSP/revocation checks against SMTP hosts.
         if (environment.IsDevelopment())
             client.CheckCertificateRevocation = false;
 
         await client.ConnectAsync(cfg.Smtp.Host, cfg.Smtp.Port,
-            cfg.Smtp.UseTls ? SecureSocketOptions.StartTls : SecureSocketOptions.None, ct);
+            SmtpSecurityPolicy.For(cfg.Smtp.Port, cfg.Smtp.UseTls), ct);
 
         if (!string.IsNullOrEmpty(cfg.Smtp.Username))
             await client.AuthenticateAsync(cfg.Smtp.Username, cfg.Smtp.Password, ct);
